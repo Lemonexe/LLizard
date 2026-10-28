@@ -1,0 +1,5 @@
+# Example data
+
+`water-acetone-toluene.tsv` comes from `dev/water-acetone-toluene.tsv` in [Jiri Zbytovsky's LLE_plotter repository](https://github.com/Lemonexe/LLE_plotter/blob/master/dev/water-acetone-toluene.tsv). The file mixes six-cell tie-lines and three-cell binodal points. Paste just the six-cell numeric rows, with H₂O, acetone and toluene in that order. The file supplies compositions alone, so obtain the measurement temperature and pressure from the data source before making a scientific interpretation.
+
+`synthetic-binary.tsv` is an application demonstration with invented components A and B. Use 101.325 kPa and paste its three columns into the binary table. For NRTL set aᵢⱼ and aⱼᵢ to zero, bᵢⱼ to 800 K, bⱼᵢ to 680 K and α to 0.3. To try the Gibbs–Duhem test enter standard uncertainties 0.05 K, 0.001 and 0.001 with coverage factor 1. To try fitting, start with different values for both b coefficients and fit just those two. The tie-lines were calculated by solving equality of activities at 298.15, 308.15 and 318.15 K from the stated model.

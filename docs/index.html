@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LLizard · a LLE wizard</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.65; }
+    body { max-width: 46rem; margin: 3rem auto; padding: 0 1.25rem 3rem; }
+    h1 { font-size: 2.8rem; line-height: 1.1; margin-bottom: 0; }
+    h2 { margin-top: 2.2rem; line-height: 1.25; }
+    header p { margin-top: .25rem; }
+    nav { border-bottom: 1px solid GrayText; padding: 1rem 0; }
+    nav a { display: inline-block; margin-right: 1rem; }
+    code { font-size: .95em; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>LLizard</h1>
+    <p>a LLE wizard</p>
+  </header>
+  <nav aria-label="Guide sections">
+    <a href="#data">Enter data</a>
+    <a href="#model">Supply or fit a model</a>
+    <a href="#gibbs-duhem">Gibbs–Duhem</a>
+    <a href="#stability">Phase stability</a>
+  </nav>
+
+  <h2 id="data">Enter tie-lines</h2>
+  <p>Choose binary or ternary and name the components in spreadsheet order. Select the first cell and paste tab-separated numbers. Decimal dots, decimal commas and scientific notation are accepted. Use mole fractions or select <strong>Mole %</strong>. Enter a default temperature in kelvin or supply temperature as the last column of each row. Set one pressure in kPa for the dataset.</p>
+  <ul>
+    <li>Binary rows contain the first component’s mole fraction in phase I and phase II. LLizard calculates the second fraction by closure. Keep phase order consistent across the temperature series.</li>
+    <li>Ternary rows contain all three mole fractions for phase I followed by the same three for phase II. Each phase must close within 0.0002 mole fraction. A component absent in both phases yields a binary-boundary row. A zero in just one phase requires reviewing the experimental detection limit.</li>
+  </ul>
+  <p><strong>Copy summary</strong> copies readable text. <strong>Copy table</strong> copies tab-separated results for spreadsheets. The current inputs, model settings and latest fit are saved in a local session cache. <strong>Reset session</strong> clears it.</p>
+
+  <h2 id="model">Supply or fit an activity model</h2>
+  <p>Use one parameter row for each component pair <em>i, j</em>. The directed columns map to <em>ij</em> and <em>ji</em> in that order. NRTL uses τ<sub>ij</sub> = a<sub>ij</sub> + b<sub>ij</sub>/T with symmetric, temperature-independent α. UNIQUAC uses τ<sub>ij</sub> = exp(a<sub>ij</sub> + b<sub>ij</sub>/T) and requires each component’s fixed molecular parameters r and q. In both conventions a is dimensionless and b is in kelvin.</p>
+  <p>To evaluate a supplied model, paste its coefficients into the table. To fit, enter starting values, choose <strong>Fit parameters</strong> and select the free coefficients. LLizard minimizes the unweighted sum of squared differences in ln(x<sub>i</sub>γ<sub>i</sub>) between the two measured phases for components present in both. The new coefficients replace the starting values on success. A converged fit can still be poorly determined. Check the reported rank and residuals. At a single temperature, fix one of a and b for each direction.</p>
+  <p>Log-activity RMS describes agreement with isoactivity at the measured compositions. The stability calculation separately checks whether the fitted model admits a lower-energy split. Both test summaries identify when the active model was fitted to the same data in LLizard.</p>
+
+  <h2 id="gibbs-duhem">Binary Gibbs–Duhem consistency</h2>
+  <p>Enter the absolute temperature and phase-composition uncertainties. Enter coverage factor 1 for standard uncertainties and the stated factor for expanded uncertainties. Composition uncertainties use the same units as the input table. κ scales the standard uncertainty for the test.</p>
+  <p>The method integrates the binary Gibbs–Duhem relation along a model coexistence branch and compares measured and predicted compositions and temperatures. The calculation uses a model isoactivity anchor at the lowest measured temperature, and the activity model supplies the excess enthalpy. The differential check compares measured and calculated ζ, a quantity based on the paired phase compositions and the local Gibbs–Duhem relation. Trace amounts can make its uncertainty estimate unreliable.</p>
+  <p>A point passes a check when its absolute residual is smaller than κ times its standard uncertainty. VPN is the percentage of points passing the corresponding check. The integral rule uses the pointwise composition-or-temperature result and a positive full-series mean score in at least one direction for each phase. The differential rule uses a positive mean score and a majority of passing points. The report shows the conditional verdict and the lowest passing integer κ in the 2–10 scan when available.</p>
+  <p><a href="https://doi.org/10.1002/aic.17630">Fernández, Ortega and Wisniak, Assessment of liquid–liquid equilibrium data by solving the Gibbs–Duhem equation</a></p>
+
+  <h2 id="stability">Ternary phase stability</h2>
+  <p>For each measured tie-line, LLizard uses its midpoint as a representative overall composition. It solves for a distinct, equal-activity two-liquid split at that composition. The tangent-plane distance (TPD) is the homogeneous Gibbs energy of mixing minus the candidate’s common tangent plane at a trial composition. A negative TPD/RT beyond the numerical tolerance demonstrates a lower-energy alternative in the fitted model.</p>
+  <ul>
+    <li><strong>No lower energy found</strong> means the mesh and local minimizations found no negative TPD beyond tolerance. Increasing mesh resolution can help investigate borderline results.</li>
+    <li><strong>Lower energy found</strong> means the calculated split fails the model’s stability test. The table shows the change in Gibbs energy per mole of feed when a competing split is calculated.</li>
+    <li><strong>Unresolved</strong> means the calculation could not determine the candidate or its stability. Check the row’s details.</li>
+  </ul>
+  <p>A binary-boundary tie-line is searched within its accessible edge. Predicted binary miscibility gaps elsewhere in the triangle describe the supplied model and can be compared with independent binary data.</p>
+  <p><a href="https://doi.org/10.1016/j.fluid.2016.11.009">Marcilla, Reyes-Labarta and Olaya, Should we trust all the published LLE correlation parameters in phase equilibria?</a></p>
+</body>
+</html>
