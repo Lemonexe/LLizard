@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 
 from lle_consistency.binary import assess_binary_rows
 from lle_consistency.fitting import fit_parameters
-from lle_consistency.phase_stability import assess_stability_rows
+from lle_consistency.phase_stability import EXPECTATIONS, INPUT_MODES, assess_stability_rows
 
 from . import storage
 from .data import (
@@ -40,6 +40,7 @@ from .data import (
     data_headers,
     defaults,
     model_config,
+    number,
     parameter_defaults,
     parameter_layout,
     positive,
@@ -49,6 +50,14 @@ from .results import binary_report, stability_report, tsv
 from .table import CompositionModel, CompositionTable
 
 DOCS_URL = "https://lemonexe.github.io/LLizard/"
+
+
+def miscibility_choice(expected):
+    combo = QComboBox()
+    for key, label in zip(EXPECTATIONS, ("Unknown", "Completely miscible", "Partially miscible")):
+        combo.addItem(label, key)
+    combo.setCurrentIndex(combo.findData(expected))
+    return combo
 
 
 def button(text, handler):
@@ -240,7 +249,7 @@ class MainWindow(QMainWindow):
         self.settings = [QLineEdit(text) for text in state["uncertainty"]]
         settings_group = QGroupBox("Uncertainties")
         form = QGridLayout(settings_group)
-        labels = ("T (K)", "Phase I x₁", "Phase II x₁", "Input coverage factor")
+        labels = ("T (K)", "Input I x₁", "Input II x₁", "Input coverage factor")
         for i, (label, field) in enumerate(zip(labels, self.settings)):
             field.textChanged.connect(self.inputs_changed)
             row, column = divmod(i, 2)
@@ -249,7 +258,13 @@ class MainWindow(QMainWindow):
         self.kappa = QLineEdit(state["kappa"])
         self.kappa.setMaximumWidth(70)
         self.kappa.textChanged.connect(self.inputs_changed)
-        self.binary = AnalysisTab("Run test", [("κ", self.kappa)], self.run_binary)
+        self.binary = AnalysisTab(
+            "Run test", [("Reference κ = 3     Sensitivity κ", self.kappa)], self.run_binary
+        )
+        self.phase_note = QLabel()
+        self.phase_note.setWordWrap(True)
+        self.phase_note.setTextFormat(Qt.TextFormat.PlainText)
+        form.addWidget(self.phase_note, 2, 0, 1, 4)
         self.binary.layout().insertWidget(0, settings_group)
         self.resolution = QSpinBox()
         self.resolution.setRange(12, 120)
@@ -258,13 +273,114 @@ class MainWindow(QMainWindow):
         self.stability = AnalysisTab(
             "Run test", [("Mesh subdivisions", self.resolution)], self.run_stability
         )
+        options = QGroupBox("Tie-line source and expected binary miscibility")
+        fields = QGridLayout(options)
+        self.endpoint_mode = QComboBox()
+        self.endpoint_mode.addItem("Measured · reconstruct at midpoint", INPUT_MODES[0])
+        self.endpoint_mode.addItem("Calculated · check supplied endpoints", INPUT_MODES[1])
+        self.endpoint_mode.setCurrentIndex(self.endpoint_mode.findData(state["endpoint_mode"]))
+        self.rounding = QLineEdit(state["rounding"])
+        self.rounding.setEnabled(self.endpoint_mode.currentIndex() == 1)
+        self.rounding.setToolTip(
+            "Maximum |Δ ln activity| attributed to rounding. Use 0 for full precision. Ambiguous pairs remain unresolved."
+        )
+        self.endpoint_mode.currentIndexChanged.connect(
+            lambda index: self.rounding.setEnabled(index == 1)
+        )
+        self.endpoint_mode.currentIndexChanged.connect(self.inputs_changed)
+        self.rounding.textChanged.connect(self.inputs_changed)
+        fields.addWidget(self.endpoint_mode, 0, 0, 1, 2)
+        fields.addWidget(QLabel("Rounding allowance |Δ ln a|"), 0, 2, 1, 2)
+        fields.addWidget(self.rounding, 0, 4)
+        self.edge_labels = []
+        self.expectations = []
+        self.expected_by_T = deepcopy(state["expected_by_T"])
+        for i, expected in enumerate(state["expected"]):
+            label = QLabel()
+            label.setWordWrap(True)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            self.edge_labels.append(label)
+            combo = miscibility_choice(expected)
+            combo.currentIndexChanged.connect(self.inputs_changed)
+            self.expectations.append(combo)
+            fields.addWidget(label, 1, 2 * i)
+            fields.addWidget(combo, 1, 2 * i + 1)
+        self.by_temperature = button("By temperature…", self.edit_expectations)
+        fields.addWidget(self.by_temperature, 0, 5)
+        self.stability.layout().insertWidget(0, options)
         tabs.addTab(self.binary, "Gibbs–Duhem consistency")
         tabs.addTab(self.stability, "Phase stability")
         self.tabs = tabs
         self.update_test_tabs()
         return tabs
 
+    def update_phase_labels(self):
+        names = self.components()
+        self.phase_note.setText(
+            f"Phase I is richer in {names[0]}. LLizard swaps consistently reversed phases and their uncertainties for the test. Keep input order consistent."
+        )
+        if self.n == 3:
+            for label, (i, j) in zip(self.edge_labels, [(0, 1), (0, 2), (1, 2)]):
+                label.setText(f"{names[i]} / {names[j]}")
+        count = len(self.expected_by_T)
+        self.by_temperature.setText(f"By temperature ({count})…" if count else "By temperature…")
+
+    def edit_expectations(self):
+        try:
+            rows = tie_lines(
+                self.tie_table.model().rows,
+                self.n,
+                self.pressure.text(),
+                self.temperature.text(),
+                self.percent.isChecked(),
+            )
+        except InputError as exc:
+            self.set_status(str(exc))
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Expected miscibility by temperature")
+        layout = QVBoxLayout(dialog)
+        panel = QWidget()
+        grid = QGridLayout(panel)
+        grid.addWidget(QLabel("Override defaults"), 0, 0)
+        for col, label in enumerate(self.edge_labels, 1):
+            grid.addWidget(QLabel(label.text()), 0, col)
+        controls = {}
+        for i, T in enumerate(sorted({row[1] for row in rows}), 1):
+            selector = QCheckBox(f"{T:g} K")
+            selector.setChecked(str(T) in self.expected_by_T)
+            grid.addWidget(selector, i, 0)
+            choices = []
+            default = [box.currentData() for box in self.expectations]
+            for j, expected in enumerate(self.expected_by_T.get(str(T), default), 1):
+                choice = miscibility_choice(expected)
+                choice.setEnabled(selector.isChecked())
+                selector.toggled.connect(choice.setEnabled)
+                grid.addWidget(choice, i, j)
+                choices.append(choice)
+            controls[str(T)] = selector, choices
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(panel)
+        layout.addWidget(scroll)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.resize(780, 330)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.expected_by_T = {
+                t: [choice.currentData() for choice in choices]
+                for t, (selector, choices) in controls.items()
+                if selector.isChecked()
+            }
+            self.update_phase_labels()
+            self.inputs_changed()
+
     def update_test_tabs(self):
+        self.update_phase_labels()
         self.tabs.setTabEnabled(0, self.n == 2)
         self.tabs.setTabEnabled(1, self.n == 3)
         self.tabs.setCurrentIndex(self.n - 2)
@@ -320,6 +436,7 @@ class MainWindow(QMainWindow):
         )
 
     def refresh_names(self):
+        self.update_phase_labels()
         names = self.components()
         model = self.tie_table.model()
         model.headers = data_headers(names)
@@ -353,6 +470,10 @@ class MainWindow(QMainWindow):
         self.remember_model()
         self.stack.clear()
         self.n = n
+        self.expected_by_T = {}
+        for combo in self.expectations:
+            combo.setCurrentIndex(0)
+        self.endpoint_mode.setCurrentIndex(0)
         self.names[2].setVisible(n == 3)
         self.replace_ties([])
         self.replace_parameters(
@@ -391,6 +512,10 @@ class MainWindow(QMainWindow):
             uncertainty=[f.text() for f in self.settings],
             kappa=self.kappa.text(),
             resolution=self.resolution.value(),
+            endpoint_mode=self.endpoint_mode.currentData(),
+            rounding=self.rounding.text(),
+            expected=[box.currentData() for box in self.expectations],
+            expected_by_T=self.expected_by_T,
             fit=self.fit,
         )
 
@@ -638,9 +763,30 @@ class MainWindow(QMainWindow):
             return
         rows, config = inputs
         resolution = self.resolution.value()
+        mode = self.endpoint_mode.currentData()
+        try:
+            allowance = number(self.rounding.text()) if mode == "calculated" else 0.0
+            if allowance < 0:
+                raise ValueError
+        except ValueError:
+            self.set_status("Use a nonnegative log-activity rounding allowance.")
+            return
+        temperatures = {row[1] for row in rows}
+        overrides = {float(t): v for t, v in self.expected_by_T.items() if float(t) in temperatures}
+        expected = [box.currentData() for box in self.expectations]
         self.start_job(
             "Evaluating phase stability…",
-            lambda: stability_report(assess_stability_rows(rows, config, resolution)[0]),
+            lambda: stability_report(
+                assess_stability_rows(
+                    rows,
+                    config,
+                    resolution,
+                    input_mode=mode,
+                    rounding=allowance,
+                    expectations=expected,
+                    expectations_by_T=overrides,
+                )[0]
+            ),
             partial(self.show_report, self.stability),
         )
 

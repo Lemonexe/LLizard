@@ -165,6 +165,10 @@ def defaults():
         "uncertainty": ["", "", "", "1"],
         "kappa": "3",
         "resolution": 48,
+        "endpoint_mode": "measured",
+        "rounding": "0",
+        "expected": ["unknown"] * 3,
+        "expected_by_T": {},
         "fit": None,
     }
 
@@ -188,8 +192,23 @@ def check_state(state):
             )
         )
 
+    def valid_expected(v):
+        return (
+            isinstance(v, list)
+            and len(v) == 3
+            and all(s in ("unknown", "miscible", "partial") for s in v)
+        )
+
     if not (
-        valid_rows(state["rows"], 3 if n == 2 else 7)
+        state["endpoint_mode"] in ("measured", "calculated")
+        and isinstance(state["rounding"], str)
+        and valid_expected(state["expected"])
+        and isinstance(state["expected_by_T"], dict)
+        and all(
+            isinstance(t, str) and number(t) > 0 and valid_expected(v)
+            for t, v in state["expected_by_T"].items()
+        )
+        and valid_rows(state["rows"], 3 if n == 2 else 7)
         and valid_rows(state["parameters"], 5 if model == "NRTL" else 4, n * (n - 1) // 2)
         and valid_rows(state["molecular"], 2, 3)
         and valid_rows([state["names"]], 3, 1)

@@ -13,6 +13,7 @@ VERDICTS = {
 STATUSES = {
     "no_lower_energy_found": "No lower energy found",
     "lower_energy_found": "Lower energy found",
+    "isoactivity_failed": "Tb · Supplied activities differ",
     "unresolved": "Unresolved",
 }
 
@@ -32,10 +33,17 @@ def binary_report(result):
     conditions = result["standard_uncertainties"]
     kmin = result["kappa_min_integer_scan_2_to_10"]
     points = result["points"]
+    mapping = "input II → I, input I → II" if result["phases_swapped"] else "input order unchanged"
+    scan = (
+        str(kmin)
+        if kmin
+        else ("above 10" if result["verdict"] == "rejected_data_model_pair" else "unavailable")
+    )
     summary = [
         f"Gibbs–Duhem consistency (Fernández et al.) · {result['model_type']}",
         f"{VERDICTS[result['verdict']]} at κ = {result['kappa']:g}, {len(points)} tie-lines.",
-        f"Minimum integer κ in scan 2–10: {kmin if kmin is not None else 'unavailable'}.",
+        f"Minimum integer κ in scan 2–10: {scan}. {result['quality']}",
+        f"Phase I is richer in {result['phase_I_rich_in']} ({mapping}).",
         f"Phase I / II integral VPN: {decision['phases']['I']['VPN_OR_percent']:.1f}% / "
         f"{decision['phases']['II']['VPN_OR_percent']:.1f}%. "
         f"Differential VPN: {decision['differential']['VPN_percent']:.1f}%.",
@@ -43,9 +51,36 @@ def binary_report(result):
         f"{conditions['xI']:g}, {conditions['xII']:g}.",
         "This verdict describes the data and model together. Excess enthalpy comes from the model.",
     ]
+    for label, phase in decision["phases"].items():
+        means = ", ".join(
+            f"{k[0]} = {value(mean) or 'unavailable'} ({phase['counts'][k]}/{phase['total']})"
+            for k, mean in phase["mean_b"].items()
+        )
+        summary.append(f"Phase {label} mean b · {means}")
+    diff = decision["differential"]
+    summary.append(
+        f"Differential mean b = {value(diff['mean_b']) or 'unavailable'} ({diff['evaluated']}/{diff['total']})."
+    )
+    sensitivity = result["sensitivity"]
+    if sensitivity["kappa"] != 3:
+        outcome = (
+            "incomplete"
+            if not sensitivity["complete"]
+            else ("pass" if sensitivity["passed"] else "fail")
+        )
+        summary.append(
+            f"Sensitivity only · residual criteria at κ = {sensitivity['kappa']:g} · {outcome}. The reference decision uses κ = 3."
+        )
+    if any(not p["ratio_uncertainty_reliable"] for p in points):
+        summary.append(
+            "Trace fractions make the linearized ζ uncertainty unreliable. Interpret the nominal scores cautiously."
+        )
     table = [
         [
             "Row",
+            "Phase I rich in",
+            "Input order",
+            "Reference κ",
             "T (K)",
             "Δx I",
             "Δx II",
@@ -55,7 +90,9 @@ def binary_report(result):
             "Integral I",
             "Integral II",
             "Differential I",
-            "Minimum grid TPD/RT",
+            "Minimum TPD/RT",
+            "Trial x₁",
+            "Mesh change in minimum",
             "Details",
         ]
     ]
@@ -70,6 +107,9 @@ def binary_report(result):
         table.append(
             [
                 p["id"],
+                result["phase_I_rich_in"],
+                mapping,
+                "3",
                 value(p["T_K"]),
                 *(value(p.get(k, {}).get("residual")) for k in keys),
                 *flags,
@@ -78,7 +118,9 @@ def binary_report(result):
                 else "Fail"
                 if differential
                 else "Unavailable",
-                value(p.get("minimum_grid_TPD_RT")),
+                value(p.get("min_TPD_RT")),
+                value(p.get("min_location", [None])[0]),
+                value(p.get("refinement_change_RT")),
                 " | ".join(p["warnings"]),
             ]
         )
@@ -88,10 +130,17 @@ def binary_report(result):
 def stability_report(result):
     points = result["points"]
     names = result["model"]["components"]
+    direct = result["input_mode"] == "calculated"
     summary = [
         f"Common tangent-plane stability (Marcilla et al.) · {result['model']['model_type']}",
         f"Numerical search with {result['resolution']} subdivisions and TPD/RT tolerance {result['TPD_tolerance_RT']:g}.",
-        "Each calculated split uses the midpoint of the measured tie-line as its overall composition.",
+        (
+            f"Supplied calculated endpoints · Tb checks input activities. Rounding allowance {result['rounding_allowance']:g} in |Δ ln a|."
+            if direct
+            else "Measured inputs · Ta checks the reconstructed split at each midpoint. Tb is unassessed."
+        ),
+        "Ta checks whether a lower energy is found for the candidate. A numerical search cannot certify global stability.",
+        result["coverage"],
     ]
     for label, count in (("Ternary tie-lines", 3), ("Binary boundary tie-lines", 2)):
         statuses = Counter(p["status"] for p in points if len(p["components"]) == count)
@@ -99,32 +148,50 @@ def stability_report(result):
             summary.append(
                 f"{label} ({sum(statuses.values())}) · "
                 + ", ".join(
-                    f"{statuses[key]} {display.lower()}" for key, display in STATUSES.items()
+                    f"{statuses[key]} {display.lower()}"
+                    for key, display in STATUSES.items()
+                    if statuses[key]
                 )
             )
-    gaps = [entry for entry in result["edges"] if entry["sampled_gap_endpoints_x_first"]]
-    if gaps:
-        summary += [
-            "",
-            "Predicted binary miscibility gaps (mole fraction of first component).",
-        ]
-        for entry in gaps:
-            pair = " + ".join(entry["pair"])
-            ranges = ", ".join(
-                f"{lo:.5g} to {hi:.5g}" for lo, hi in entry["sampled_gap_endpoints_x_first"]
-            )
-            summary.append(f"{pair} at {entry['T_K']:g} K · {ranges}")
+    if not direct:
+        shifts = [p["max_endpoint_shift"] for p in points if "max_endpoint_shift" in p]
+        if shifts:
+            summary.append(f"Largest change from an input mole fraction · {max(shifts):.6g}")
+    summary += [
+        "",
+        "Type B · expected miscibility and predicted gaps (first component mole fraction)",
+    ]
+    for entry in result["edges"]:
+        pair = " + ".join(entry["pair"])
+        ranges = ", ".join(
+            f"{lo:.6g} to {hi:.6g}" for lo, hi in entry.get("gap_endpoints_x_first", [])
+        )
+        predicted = entry.get("reason", ranges or "no gap found")
+        summary.append(
+            f"{pair} at {entry['T_K']:g} K · expected {entry['expected']} · {predicted} · B {entry['B']}"
+        )
     table = [
         [
             "Row",
             "T (K)",
             "Components tested",
+            "Input",
+            "Tb",
+            "Ta",
+            "Input max |Δ ln activity|",
+            "Max endpoint shift",
+            "Shift I (tested order)",
+            "Shift II (tested order)",
             "Status",
             "Minimum TPD/RT",
-            "Maximum |Δ ln activity|",
+            "Candidate max |Δ ln activity|",
+            "Trial fractions (tested order)",
+            "Failed refinements",
             *(f"Calc I · {name}" for name in names),
             *(f"Calc II · {name}" for name in names),
             "Competing split ΔG/RT",
+            "Competing split method",
+            "Competing plane search",
             "Details",
         ]
     ]
@@ -142,11 +209,22 @@ def stability_report(result):
                 p["id"],
                 value(p["T_K"]),
                 " + ".join(p["components"]),
+                result["input_mode"],
+                p.get("Tb", "unassessed"),
+                p.get("Ta", "unassessed"),
+                value(p.get("max_input_mismatch")),
+                value(p.get("max_endpoint_shift")),
+                ", ".join(map(value, p.get("residual_I", []))),
+                ", ".join(map(value, p.get("residual_II", []))),
                 STATUSES[p["status"]],
                 value(p.get("min_TPD_RT")),
                 value(p.get("max_log_activity_residual")),
+                ", ".join(map(value, p.get("min_location", []))),
+                p.get("refinement_failures", ""),
                 *ends,
                 value(split.get("energy_change_RT")),
+                split.get("method", ""),
+                split.get("support_search", ""),
                 p.get("reason", split.get("solver_error", "")),
             ]
         )

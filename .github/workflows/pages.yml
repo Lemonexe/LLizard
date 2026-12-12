@@ -1,6 +1,11 @@
 name: Deploy documentation
 
 on:
+  push:
+    branches:
+      - master
+    paths:
+      - docs/index.html
   workflow_dispatch:
 
 permissions:

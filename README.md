@@ -30,3 +30,16 @@ Build on the target operating system. Launch `dist/LLizard/LLizard` on Linux or 
 The `lle_consistency` package contains the scientific calculations. `llizard` contains the Qt interface, input validation, session recovery and report formatting. The numerical CLI commands `lle-consistency` and `lle-phase-stability` accept CSV tie-lines and JSON model parameters.
 
 See [example provenance](examples/README.md) for the clipboard fixture and the synthetic verification data.
+
+## Scientific options
+
+The binary report uses the phase richer in component 1 as phase I. Enter uncertainties for the original columns. The reference decision uses κ = 3. The CLI option `--kappa` requests an additional sensitivity result.
+
+The stability test accepts measured tie-lines by default. Choose `--input-mode calculated` to check model-calculated endpoints directly. The optional `--rounding` allowance is in absolute log-activity difference. Values above numerical tolerance but within the allowance remain unresolved. Supply expected edge behavior in pair order 12, 13, 23.
+
+```sh
+lle-phase-stability ties.csv model.json --output results/check \
+  --input-mode calculated --expected miscible miscible partial
+```
+
+Each expectation may be `unknown`, `miscible` or `partial`. Optional model JSON entries such as `"expectations_by_T": {"310.15": ["unknown", "partial", "miscible"]}` override these defaults at a specific input temperature in kelvin. The JSON report includes the edge comparisons and tie-line diagnostics. The CSV contains the row results.
