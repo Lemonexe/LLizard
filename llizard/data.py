@@ -41,8 +41,8 @@ def data_headers(components):
     return [f"{phase} · {name}" for phase in ("I", "II") for name in independent] + ["T (K)"]
 
 
-def tie_lines(cells, n, pressure, default_temperature, percent=False):
-    """Return original row numbers, conditions and two mole-fraction vectors."""
+def tie_lines(cells, n, pressure, default_temperature, percent=False, *, empirical=False):
+    """Return original row numbers, conditions and two composition vectors."""
     p = positive(pressure, "Pressure (kPa)")
     width = 1 if n == 2 else n
     result = []
@@ -78,15 +78,15 @@ def tie_lines(cells, n, pressure, default_temperature, percent=False):
                 )
         elif max(abs(x.sum() - 1), abs(y.sum() - 1)) > CLOSURE_TOL + 1e-12:
             raise InputError(
-                f"{label} phase totals must close within {CLOSURE_TOL:g} mole fraction.",
+                f"{label} phase totals must close within {CLOSURE_TOL:g} in fraction units.",
                 row_cells,
             )
-        if np.any((x == 0) != (y == 0)):
+        if not empirical and np.any((x == 0) != (y == 0)):
             raise InputError(
                 f"{label} contains a one-sided zero. Check the detection limit.",
                 row_cells,
             )
-        if np.count_nonzero(x) < 2 or np.max(np.abs(x - y)) <= 1e-10:
+        if (not empirical and np.count_nonzero(x) < 2) or np.max(np.abs(x - y)) <= 1e-10:
             raise InputError(f"{label} requires two distinct liquid compositions.", row_cells)
         result.append((str(index + 1), T, p, x, y))
     if not result:
@@ -159,6 +159,10 @@ def defaults():
         "temperature": "",
         "pressure": "101.325",
         "percent": False,
+        "mass_input": False,
+        "correlation_roles": [0, 1, 2],
+        "convert_to_mass": False,
+        "molar_masses": [""] * 3,
         "rows": [],
         "parameters": parameter_defaults(2, "NRTL"),
         "molecular": [["", ""]] * 3,
@@ -214,6 +218,13 @@ def check_state(state):
         and valid_rows([state["names"]], 3, 1)
         and valid_rows([state["uncertainty"]], 4, 1)
         and all(isinstance(state[k], str) for k in ("temperature", "pressure", "kappa"))
+        and type(state["mass_input"]) is bool
+        and (n == 3 or not state["mass_input"])
+        and type(state["convert_to_mass"]) is bool
+        and valid_rows([state["molar_masses"]], 3, 1)
+        and isinstance(state["correlation_roles"], list)
+        and all(type(i) is int for i in state["correlation_roles"])
+        and sorted(state["correlation_roles"]) == [0, 1, 2]
         and type(state["percent"]) is bool
         and type(state["resolution"]) is int
         and 12 <= state["resolution"] <= 120

@@ -229,3 +229,70 @@ def stability_report(result):
             ]
         )
     return "\n".join(summary), tsv(table)
+
+
+def correlation_report(result):
+    """Readable interpretation, spreadsheet coefficients and point diagnostics."""
+    basis = result.basis + " fractions"
+    if result.molar_masses:
+        basis += " from mole input"
+    summary = [
+        f"Tie-line correlations · {basis} · Y = A + B X",
+        f"Carrier {result.carrier} · solute {result.solute} · solvent {result.solvent}",
+        "R² measures linearity in each equation's coordinates. It cannot establish thermodynamic consistency.",
+    ]
+    if result.molar_masses:
+        masses = " / ".join(map(value, result.molar_masses))
+        summary.append(f"Molar masses in carrier / solute / solvent order · {masses} g/mol")
+    header = ["T (K)", "p (kPa)", "Equation", "Basis", "Carrier", "Solute", "Solvent"]
+    coefficients = [[*header, "Used", "Total", "A", "B", "R²", "RMSE (Y)", "Notes"]]
+    points = [
+        [
+            *header,
+            "Row",
+            "Carrier-rich input phase",
+            "X",
+            "Y",
+            "Fitted Y",
+            "Y − fitted Y",
+            "Excluded because",
+        ]
+    ]
+    previous = None
+    for fit in result.fits:
+        conditions = (fit.temperature, fit.pressure)
+        if conditions != previous:
+            summary.extend(["", f"{fit.temperature:g} K · {fit.pressure:g} kPa"])
+            previous = conditions
+        common = [
+            *conditions,
+            fit.equation,
+            basis,
+            result.carrier,
+            result.solute,
+            result.solvent,
+        ]
+        a, b, r2, rmse = map(value, (fit.intercept, fit.slope, fit.r_squared, fit.rmse))
+        coefficients.append([*common, fit.n, len(fit.points), a, b, r2, rmse, fit.note])
+        line = f"{fit.equation} · {fit.n}/{len(fit.points)} rows"
+        if fit.slope is not None:
+            line += f" · A = {a}   B = {b}   R² = {r2 or 'undefined'}   RMSE = {rmse}"
+        if fit.note:
+            line += f" · {fit.note}"
+        summary.append(line)
+        for point in fit.points:
+            points.append(
+                [
+                    *common,
+                    point.row,
+                    point.carrier_phase,
+                    value(point.x),
+                    value(point.y),
+                    value(point.fitted),
+                    value(point.residual),
+                    point.excluded,
+                ]
+            )
+    if any(fit.n < len(fit.points) for fit in result.fits):
+        summary.append("\nSee the point table for excluded rows and reasons.")
+    return "\n".join(summary), tsv(coefficients), tsv(points)

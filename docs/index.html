@@ -13,6 +13,8 @@
     nav { border-bottom: 1px solid GrayText; padding: 1rem 0; }
     nav a { display: inline-block; margin-right: 1rem; }
     code { font-size: .95em; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { padding: .45rem .6rem; text-align: left; border-bottom: 1px solid #8886; }
   </style>
 </head>
 <body>
@@ -25,13 +27,14 @@
     <a href="#model">Supply or fit a model</a>
     <a href="#gibbs-duhem">Gibbs–Duhem</a>
     <a href="#stability">Phase stability</a>
+    <a href="#correlations">Tie-line correlations</a>
   </nav>
 
   <h2 id="data">Enter tie-lines</h2>
   <p>Choose binary or ternary and name the components in spreadsheet order. Select the first cell and paste tab-separated numbers. Decimal dots, decimal commas and scientific notation are accepted. Use mole fractions or select <strong>Mole %</strong>. Enter a default temperature in kelvin or supply temperature as the last column of each row. Set one pressure in kPa for the dataset.</p>
   <ul>
     <li>Binary rows contain the first component’s mole fraction in phase I and phase II. LLizard calculates the second fraction by closure. Keep phase order consistent across the temperature series.</li>
-    <li>Ternary rows contain all three mole fractions for phase I followed by the same three for phase II. Each phase must close within 0.0002 mole fraction. A component absent in both phases yields a binary-boundary row. A zero in just one phase requires reviewing the experimental detection limit.</li>
+    <li>Ternary rows contain all three fractions for phase I followed by the same three for phase II. Each phase must close within 0.0002 in fraction units. A component absent in both phases yields a binary-boundary row. A zero in just one phase requires reviewing the experimental detection limit. For tie-line correlations you can also paste mass fractions or mass percentages.</li>
   </ul>
   <p><strong>Copy summary</strong> copies readable text. <strong>Copy table</strong> copies tab-separated results for spreadsheets. The current inputs, model settings and latest fit are saved in a local session cache. <strong>Reset session</strong> clears it.</p>
 
@@ -76,5 +79,29 @@
   <p>The report covers the supplied rows and the three binary edges at their temperatures. It does not trace every tie-line or exclude disconnected liquid regions. Stability of these model splits cannot establish whether the laboratory samples reached equilibrium.</p>
   <p><a href="https://doi.org/10.1016/j.fluid.2016.11.009">Marcilla, Reyes-Labarta and Olaya, Should we trust all the published LLE correlation parameters in phase equilibria?</a></p>
   <p>Use the <a href="https://doi.org/10.1016/j.fluid.2018.05.022">2018 correction to Tables 2 and 3</a> for the paper’s examples. The corrected interaction energies Aᵢⱼ in J/mol correspond to LLizard NRTL coefficients aᵢⱼ = 0 and bᵢⱼ = Aᵢⱼ/R in kelvin.</p>
+  <h2 id="correlations">Ternary tie-line correlations</h2>
+  <p>These three empirical correlations check whether the measured endpoints follow a linear trend in transformed coordinates. You can run them without an activity model. Even an excellent fit cannot establish thermodynamic consistency or phase stability. See <a href="https://doi.org/10.1021/acs.jced.1c00778">Revising Concepts on Liquid–Liquid Extraction</a> for a discussion of this limitation.</p>
+  <ol>
+    <li>Choose <strong>Ternary</strong>, name the components in spreadsheet order, and enter the temperature and pressure. Paste the six compositions per tie-line. A seventh column can supply the temperature for each row.</li>
+    <li>Choose the basis of the pasted data. Leave <strong>Mass basis</strong> unchecked for mole fractions. Check it for mass fractions. Select the corresponding percentage option if your columns sum to 100. These settings describe the pasted values and leave the cells unchanged. Direct mass input disables model fitting and phase stability to prevent using mass fractions as mole fractions.</li>
+    <li>Open <strong>Tie-line correlations</strong>. Select the carrier, solute and extracting solvent in that order. For water, acetone and toluene, choose water as carrier, acetone as solute and toluene as solvent. This setting maps the columns without moving them.</li>
+    <li>For mole input, choose <strong>Convert mole to mass fractions</strong> to reproduce the mass-based convention below. Enter each molar mass in g/mol beside the corresponding name. LLizard computes w<sub>i</sub> = x<sub>i</sub>M<sub>i</sub> / Σ<sub>j</sub>x<sub>j</sub>M<sub>j</sub> separately in each phase. Leaving conversion off applies the same transforms directly to mole fractions. The report identifies the basis. Compare coefficients only when the basis, roles and regression directions agree.</li>
+    <li>Select <strong>Fit correlations</strong>. LLizard fits each temperature separately. Use <strong>Copy coefficients</strong> for one row per equation and temperature or <strong>Copy points</strong> for transformed values, fitted values, residuals and exclusions.</li>
+  </ol>
+  <h3>Equations and phase assignment</h3>
+  <p>Within each tie-line, the carrier-rich phase has the higher carrier fraction and the solvent-rich phase has the higher solvent fraction. LLizard identifies these by comparing the two endpoints after normalization and any basis conversion. The input phase order may vary. If the two roles cannot be assigned to opposite phases, the point report flags that row.</p>
+  <p>Let <var>u</var> be the carrier fraction in the carrier-rich phase and <var>v</var> the solvent fraction in the solvent-rich phase. Let <var>s</var> and <var>t</var> be the solute fractions in those phases, respectively. All logarithms are natural. LLizard fits <strong>Y = A + B X</strong> by unweighted ordinary least squares, with intercept A and slope B.</p>
+  <table>
+    <thead><tr><th>Correlation</th><th>X</th><th>Y</th></tr></thead>
+    <tbody>
+      <tr><td><a href="https://doi.org/10.1021/ac50141a013">Bachman (1940)</a></td><td>v / u</td><td>v</td></tr>
+      <tr><td><a href="https://doi.org/10.1021/ie50390a600">Othmer–Tobias (1942)</a></td><td>ln[(1 − u) / u]</td><td>ln[(1 − v) / v]</td></tr>
+      <tr><td><a href="https://doi.org/10.1021/j150315a009">Hand (1930)</a></td><td>ln(t / v)</td><td>ln(s / u)</td></tr>
+    </tbody>
+  </table>
+  <p>The mass-fraction formulas and regression directions follow <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC10576737/">equations 4–6 in A green hydrophobic deep eutectic solvent for extraction of phenol from aqueous phase</a>. Exchanging the axes can change the fitted coefficients. Changing the logarithm base rescales the logarithmic intercepts.</p>
+  <h3>Reading the report</h3>
+  <p>Each equation has its own usable row count. A zero solute fraction excludes the row from Hand. A pure carrier or solvent endpoint makes the corresponding Othmer–Tobias logarithm undefined. The other equations can still use a row where their coordinates are defined. No zeros are replaced by small positive values.</p>
+  <p>R² measures the fraction of variation in Y explained by the line. RMSE is the square root of the mean squared residual in the transformed Y units. The signed residual is Y − fitted Y. Inspect large residuals and systematic patterns separately for each correlation. With only two distinct X values, linearity cannot be assessed. With constant X or fewer than two usable rows there is no unique fit, and with constant Y the report leaves R² undefined.</p>
 </body>
 </html>

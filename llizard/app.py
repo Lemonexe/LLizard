@@ -4,6 +4,7 @@ import hashlib
 import json
 from copy import deepcopy
 from functools import partial
+from itertools import permutations
 
 from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut, QUndoStack
@@ -30,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from lle_consistency.binary import assess_binary_rows
+from lle_consistency.correlations import correlate
 from lle_consistency.fitting import fit_parameters
 from lle_consistency.phase_stability import EXPECTATIONS, INPUT_MODES, assess_stability_rows
 
@@ -46,7 +48,7 @@ from .data import (
     positive,
     tie_lines,
 )
-from .results import binary_report, stability_report, tsv
+from .results import binary_report, correlation_report, stability_report, tsv
 from .table import CompositionModel, CompositionTable
 
 DOCS_URL = "https://lemonexe.github.io/LLizard/"
@@ -82,7 +84,7 @@ class Calculation(QThread):
 
 
 class AnalysisTab(QWidget):
-    def __init__(self, title, settings, run):
+    def __init__(self, title, settings, run, *, with_points=False):
         super().__init__()
         layout = QVBoxLayout(self)
         controls = QHBoxLayout()
@@ -95,6 +97,11 @@ class AnalysisTab(QWidget):
         self.copy_table = button("Copy table", lambda: self.copy(self.table))
         controls.addWidget(self.copy_summary)
         controls.addWidget(self.copy_table)
+        self.copy_points = None
+        if with_points:
+            self.copy_table.setText("Copy coefficients")
+            self.copy_points = button("Copy points", lambda: self.copy(self.points))
+            controls.addWidget(self.copy_points)
         layout.addLayout(controls)
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
@@ -105,9 +112,11 @@ class AnalysisTab(QWidget):
     def copy(self, text):
         QApplication.clipboard().setText(text)
 
-    def show_report(self, summary, table):
-        self.summary, self.table = summary, table
-        self.output.setPlainText(summary + ("\n\n" + table if table else ""))
+    def show_report(self, summary, table, points=""):
+        self.summary, self.table, self.points = summary, table, points
+        if self.copy_points is not None:
+            self.copy_points.setEnabled(bool(points))
+        self.output.setPlainText("\n\n".join(part for part in (summary, points or table) if part))
         self.copy_summary.setEnabled(bool(summary))
         self.copy_table.setEnabled(bool(table))
 
@@ -171,7 +180,8 @@ class MainWindow(QMainWindow):
 
         inputs = QHBoxLayout()
         inputs.addWidget(self.data_group(state), 3)
-        inputs.addWidget(self.model_group(state), 2)
+        self.model_panel = self.model_group(state)
+        inputs.addWidget(self.model_panel, 2)
         layout.addLayout(inputs)
         layout.addWidget(self.test_tabs(state), 1)
         self.refresh_fit()
@@ -191,6 +201,12 @@ class MainWindow(QMainWindow):
             name.textChanged.connect(self.refresh_names)
             name.setVisible(i < self.n)
             conditions.addWidget(name, 0, i + 1)
+        self.mass_input = QCheckBox("Mass basis")
+        self.mass_input.setToolTip(
+            "Use mass fractions for correlations only. Thermodynamic models require mole fractions."
+        )
+        self.mass_input.setChecked(state["mass_input"])
+        self.mass_input.toggled.connect(self.change_basis)
         self.percent = QCheckBox("Mole %")
         self.percent.setChecked(state["percent"])
         self.percent.toggled.connect(self.inputs_changed)
@@ -205,7 +221,8 @@ class MainWindow(QMainWindow):
         conditions.addWidget(self.percent, 2, 0)
         self.data_hint = QLabel()
         self.data_hint.setWordWrap(True)
-        conditions.addWidget(self.data_hint, 2, 1, 1, 3)
+        conditions.addWidget(self.mass_input, 2, 1)
+        conditions.addWidget(self.data_hint, 2, 2, 1, 2)
         layout.addLayout(conditions)
         self.tie_layout = layout
         self.tie_table = None
@@ -310,9 +327,73 @@ class MainWindow(QMainWindow):
         self.stability.layout().insertWidget(0, options)
         tabs.addTab(self.binary, "Gibbs–Duhem consistency")
         tabs.addTab(self.stability, "Phase stability")
+        self.correlations = AnalysisTab(
+            "Fit correlations", [], self.run_correlations, with_points=True
+        )
+        options = QGroupBox("Bachman, Othmer–Tobias and Hand")
+        fields = QGridLayout(options)
+        self.role_order = QComboBox()
+        self.role_order.currentIndexChanged.connect(self.correlation_settings_changed)
+        fields.addWidget(QLabel("Carrier / solute / solvent"), 0, 0)
+        fields.addWidget(self.role_order, 0, 1, 1, 3)
+        self.convert_to_mass = QCheckBox("Convert mole to mass fractions")
+        self.convert_to_mass.setChecked(state["convert_to_mass"])
+        self.convert_to_mass.toggled.connect(self.correlation_settings_changed)
+        fields.addWidget(self.convert_to_mass, 0, 4, 1, 2)
+        self.mass_fields = []
+        self.mass_labels = []
+        for i, text in enumerate(state["molar_masses"]):
+            label = QLabel()
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            self.mass_labels.append(label)
+            field = QLineEdit(text, placeholderText="g/mol")
+            field.textChanged.connect(self.correlation_settings_changed)
+            self.mass_fields.append(field)
+            fields.addWidget(label, 1, 2 * i)
+            fields.addWidget(field, 1, 2 * i + 1)
+        self.correlation_hint = QLabel()
+        self.correlation_hint.setWordWrap(True)
+        fields.addWidget(self.correlation_hint, 2, 0, 1, 6)
+        self.correlations.layout().insertWidget(0, options)
+        tabs.addTab(self.correlations, "Tie-line correlations")
+        self.update_correlation_labels(tuple(state["correlation_roles"]))
         self.tabs = tabs
         self.update_test_tabs()
         return tabs
+
+    def update_correlation_labels(self, order=None):
+        order = order or self.role_order.currentData()
+        names = [f.text().strip() or f"Component {i + 1}" for i, f in enumerate(self.names)]
+        self.role_order.blockSignals(True)
+        self.role_order.clear()
+        for indices in permutations(range(3)):
+            self.role_order.addItem(" / ".join(names[i] for i in indices), indices)
+            if indices == order:
+                self.role_order.setCurrentIndex(self.role_order.count() - 1)
+        self.role_order.blockSignals(False)
+        for label, name in zip(self.mass_labels, names):
+            label.setText(f"M · {name}")
+
+    def update_correlation_options(self):
+        mass = self.mass_input.isChecked()
+        self.convert_to_mass.setVisible(not mass)
+        convert = not mass and self.convert_to_mass.isChecked()
+        for widget in self.mass_labels + self.mass_fields:
+            widget.setVisible(convert)
+        basis = "mass" if mass or convert else "mole"
+        self.correlation_hint.setText(
+            f"Fits use {basis} fractions, grouped by temperature. The two phases are assigned by enrichment. No activity model is required."
+        )
+
+    def correlation_settings_changed(self):
+        self.update_correlation_options()
+        self.correlations.invalidate()
+        self.set_status("")
+        self.cache_timer.start()
+
+    def change_basis(self):
+        self.update_test_tabs()
+        self.inputs_changed()
 
     def update_phase_labels(self):
         names = self.components()
@@ -382,8 +463,21 @@ class MainWindow(QMainWindow):
     def update_test_tabs(self):
         self.update_phase_labels()
         self.tabs.setTabEnabled(0, self.n == 2)
-        self.tabs.setTabEnabled(1, self.n == 3)
-        self.tabs.setCurrentIndex(self.n - 2)
+        self.mass_input.setVisible(self.n == 3)
+        mass = self.mass_input.isChecked()
+        self.percent.setText("Mass %" if mass else "Mole %")
+        self.model_panel.setEnabled(not mass)
+        self.tabs.setTabEnabled(1, self.n == 3 and not mass)
+        self.tabs.setTabEnabled(2, self.n == 3)
+        if self.n == 3:
+            self.data_hint.setText(
+                "Mass input is for correlations only."
+                if mass
+                else "Paste three mole fractions per phase."
+            )
+        self.update_correlation_options()
+        if mass or not self.tabs.isTabEnabled(self.tabs.currentIndex()):
+            self.tabs.setCurrentIndex(2 if mass else self.n - 2)
 
     def components(self):
         return [field.text().strip() for field in self.names[: self.n]]
@@ -437,6 +531,7 @@ class MainWindow(QMainWindow):
 
     def refresh_names(self):
         self.update_phase_labels()
+        self.update_correlation_labels()
         names = self.components()
         model = self.tie_table.model()
         model.headers = data_headers(names)
@@ -470,6 +565,7 @@ class MainWindow(QMainWindow):
         self.remember_model()
         self.stack.clear()
         self.n = n
+        self.mass_input.setChecked(False)
         self.expected_by_T = {}
         for combo in self.expectations:
             combo.setCurrentIndex(0)
@@ -509,6 +605,10 @@ class MainWindow(QMainWindow):
             temperature=self.temperature.text(),
             pressure=self.pressure.text(),
             percent=self.percent.isChecked(),
+            mass_input=self.mass_input.isChecked(),
+            correlation_roles=list(self.role_order.currentData()),
+            convert_to_mass=self.convert_to_mass.isChecked(),
+            molar_masses=[field.text() for field in self.mass_fields],
             uncertainty=[f.text() for f in self.settings],
             kappa=self.kappa.text(),
             resolution=self.resolution.value(),
@@ -564,6 +664,7 @@ class MainWindow(QMainWindow):
     def fit_matches(self):
         return bool(
             self.fit
+            and not self.mass_input.isChecked()
             and self.fit.get("data_digest") == self.data_signature()
             and self.fit.get("model") == self.model_signature()
         )
@@ -592,11 +693,12 @@ class MainWindow(QMainWindow):
     def inputs_changed(self):
         self.binary.invalidate()
         self.stability.invalidate()
+        self.correlations.invalidate()
         self.refresh_fit()
         self.set_status("")
         self.cache_timer.start()
 
-    def inputs(self):
+    def read_ties(self, *, empirical=False):
         self.set_status("")
         try:
             rows = tie_lines(
@@ -605,12 +707,22 @@ class MainWindow(QMainWindow):
                 self.pressure.text(),
                 self.temperature.text(),
                 self.percent.isChecked(),
+                empirical=empirical,
             )
         except InputError as exc:
             self.tie_table.model().mark_errors(exc.cells)
             self.set_status(str(exc))
             return None
         self.tie_table.model().mark_errors({})
+        return rows
+
+    def inputs(self):
+        if self.mass_input.isChecked():
+            self.set_status("The activity model requires mole fractions.")
+            return None
+        rows = self.read_ties()
+        if rows is None:
+            return None
         config = self.checked_config()
         return (rows, config) if config is not None else None
 
@@ -756,6 +868,32 @@ class MainWindow(QMainWindow):
             lambda: binary_report(assess_binary_rows(rows, config, kappa)),
             partial(self.show_report, self.binary),
         )
+
+    def run_correlations(self):
+        rows = self.read_ties(empirical=True)
+        if rows is None:
+            return
+        names = self.components()
+        mass = self.mass_input.isChecked()
+        try:
+            masses = None
+            if not mass and self.convert_to_mass.isChecked():
+                masses = [
+                    positive(field.text(), f"Molar mass of {name}")
+                    for name, field in zip(names, self.mass_fields)
+                ]
+            result = correlate(
+                rows,
+                names,
+                self.role_order.currentData(),
+                basis="mass" if mass else "mole",
+                molar_masses=masses,
+            )
+        except ValueError as exc:
+            self.set_status(str(exc))
+            return
+        self.correlations.show_report(*correlation_report(result))
+        self.set_status("Correlation fits complete.")
 
     def run_stability(self):
         inputs = self.inputs()

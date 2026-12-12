@@ -5,6 +5,7 @@ LLizard is an offline desktop app for testing liquid–liquid equilibrium tie-li
 
 - **Gibbs–Duhem consistency** evaluates paired binary data against the model and the reported measurement uncertainties.
 - **Phase stability** checks calculated ternary tie-lines for lower-energy alternatives and reports predicted binary miscibility gaps.
+- **Tie-line correlations** fits Bachman, Othmer–Tobias and Hand equations to ternary measurements at each temperature. Copy coefficients or point residuals without supplying an activity model.
 
 Read the [theory and user guide](docs/index.html) or open **Documentation** in the app. Use [LLE_plotter](https://github.com/Lemonexe/LLE_plotter) for ternary diagrams.
 
@@ -32,6 +33,8 @@ The `lle_consistency` package contains the scientific calculations. `llizard` co
 See [example provenance](examples/README.md) for the clipboard fixture and the synthetic verification data.
 
 ## Scientific options
+
+For [tie-line correlations](docs/index.html#correlations), choose the carrier, solute and solvent in the new tab. Use the existing mole inputs directly, convert them with molar masses, or select **Mass basis** for pasted mass fractions. These empirical fits describe linearity. Use the separate thermodynamic tests for consistency and stability.
 
 The binary report uses the phase richer in component 1 as phase I. Enter uncertainties for the original columns. The reference decision uses κ = 3. The CLI option `--kappa` requests an additional sensitivity result.
 
