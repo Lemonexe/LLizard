@@ -1,5 +1,9 @@
 # Example data
 
+`water-phenol-des.tsv` contains the 293.2 K and 298.2 K tie-lines from [Saien, Bahiraei and Jafari (2023), Table 4](https://pmc.ncbi.nlm.nih.gov/articles/PMC10576737/#Tab4), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The file retains the six printed mass fractions and appends the temperature to each row. It omits the distribution statistics and the 308.2 K series, where several phase sums exceed LLizard's closure tolerance.
+
+Choose **Ternary** and **Mass basis**, leave **Mass %** unchecked and enter **81.5 kPa**. Use water, phenol and the deep eutectic solvent (DES) as carrier, solute and solvent in that order. Paste the entire file and select **Fit correlations**, then **View plots**. All three equations use eight observations at each temperature. The two normalization warnings at 298.2 K reflect phase sums of 0.9999 and 1.0001. At 293.2 K the Hand slope is about 1.053923. The test benchmarks use independent regressions on these rounded compositions after normalization. The coefficients printed in Table 7 do not reproduce exactly.
+
 `water-acetone-toluene.tsv` comes from `dev/water-acetone-toluene.tsv` in [Jiri Zbytovsky's LLE_plotter repository](https://github.com/Lemonexe/LLE_plotter/blob/master/dev/water-acetone-toluene.tsv). The file mixes six-cell tie-lines and three-cell binodal points. Paste just the six-cell numeric rows, with H₂O, acetone and toluene in that order. The file supplies compositions alone, so obtain the measurement temperature and pressure from the data source before making a scientific interpretation.
 
 To try **Tie-line correlations**, paste lines 3–13, stopping before the all-zero separator. For a software check, use 298.15 K and 101.325 kPa as example labels only. Choose water as carrier, acetone as solute and toluene as solvent. On the mole basis, Bachman and Othmer–Tobias use all 11 rows. Hand omits the first row because its acetone fractions are zero.

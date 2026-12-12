@@ -236,26 +236,37 @@ def correlation_report(result):
     basis = result.basis + " fractions"
     if result.molar_masses:
         basis += " from mole input"
+    assignment = (
+        "Automatic by enrichment"
+        if result.carrier_phase == "auto"
+        else f"Fixed carrier phase {result.carrier_phase}"
+    )
     summary = [
         f"Tie-line correlations · {basis} · Y = A + B X",
         f"Carrier {result.carrier} · solute {result.solute} · solvent {result.solvent}",
-        "R² measures linearity in each equation's coordinates. It cannot establish thermodynamic consistency.",
+        assignment,
+        "R² describes linearity only. It cannot establish experimental accuracy, thermodynamic consistency or phase stability.",
     ]
+    if result.basis == "mole":
+        summary.append(
+            "The reference equations use mass fractions. Select conversion for mole input to compare coefficients."
+        )
     if result.molar_masses:
         masses = " / ".join(map(value, result.molar_masses))
         summary.append(f"Molar masses in carrier / solute / solvent order · {masses} g/mol")
-    header = ["T (K)", "p (kPa)", "Equation", "Basis", "Carrier", "Solute", "Solvent"]
+    header = ["T (K)", "p (kPa)", "Equation", "Basis", "Carrier", "Solute", "Solvent", "Assignment"]
     coefficients = [[*header, "Used", "Total", "A", "B", "R²", "RMSE (Y)", "Notes"]]
     points = [
         [
             *header,
             "Row",
-            "Carrier-rich input phase",
+            "Carrier input phase",
             "X",
             "Y",
             "Fitted Y",
             "Y − fitted Y",
             "Excluded because",
+            "Warnings",
         ]
     ]
     previous = None
@@ -263,6 +274,9 @@ def correlation_report(result):
         conditions = (fit.temperature, fit.pressure)
         if conditions != previous:
             summary.extend(["", f"{fit.temperature:g} K · {fit.pressure:g} kPa"])
+            for point in fit.points:
+                if point.warning:
+                    summary.append(f"Row {point.row} · {point.warning}")
             previous = conditions
         common = [
             *conditions,
@@ -271,6 +285,7 @@ def correlation_report(result):
             result.carrier,
             result.solute,
             result.solvent,
+            assignment,
         ]
         a, b, r2, rmse = map(value, (fit.intercept, fit.slope, fit.r_squared, fit.rmse))
         coefficients.append([*common, fit.n, len(fit.points), a, b, r2, rmse, fit.note])
@@ -291,6 +306,7 @@ def correlation_report(result):
                     value(point.fitted),
                     value(point.residual),
                     point.excluded,
+                    point.warning,
                 ]
             )
     if any(fit.n < len(fit.points) for fit in result.fits):

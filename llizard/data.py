@@ -5,6 +5,7 @@ from itertools import combinations
 
 import numpy as np
 
+from lle_consistency.correlations import PHASE_MODES
 from lle_consistency.model import model_from_dict
 
 NUMBER = re.compile(r"[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?")
@@ -161,6 +162,7 @@ def defaults():
         "percent": False,
         "mass_input": False,
         "correlation_roles": [0, 1, 2],
+        "carrier_phase": "auto",
         "convert_to_mass": False,
         "molar_masses": [""] * 3,
         "rows": [],
@@ -225,6 +227,7 @@ def check_state(state):
         and isinstance(state["correlation_roles"], list)
         and all(type(i) is int for i in state["correlation_roles"])
         and sorted(state["correlation_roles"]) == [0, 1, 2]
+        and state["carrier_phase"] in PHASE_MODES
         and type(state["percent"]) is bool
         and type(state["resolution"]) is int
         and 12 <= state["resolution"] <= 120

@@ -31,11 +31,12 @@ from PySide6.QtWidgets import (
 )
 
 from lle_consistency.binary import assess_binary_rows
-from lle_consistency.correlations import correlate
+from lle_consistency.correlations import PHASE_MODES, correlate
 from lle_consistency.fitting import fit_parameters
 from lle_consistency.phase_stability import EXPECTATIONS, INPUT_MODES, assess_stability_rows
 
 from . import storage
+from .correlation_plots import CorrelationPlots
 from .data import (
     InputError,
     config_cells,
@@ -99,6 +100,8 @@ class AnalysisTab(QWidget):
         controls.addWidget(self.copy_table)
         self.copy_points = None
         if with_points:
+            self.plots = button("View plots…", self.show_plots)
+            controls.insertWidget(1, self.plots)
             self.copy_table.setText("Copy coefficients")
             self.copy_points = button("Copy points", lambda: self.copy(self.points))
             controls.addWidget(self.copy_points)
@@ -112,10 +115,17 @@ class AnalysisTab(QWidget):
     def copy(self, text):
         QApplication.clipboard().setText(text)
 
-    def show_report(self, summary, table, points=""):
+    def show_plots(self):
+        dialog = CorrelationPlots(self.plot_data, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.open()
+
+    def show_report(self, summary, table, points="", *, plot_data=None):
         self.summary, self.table, self.points = summary, table, points
         if self.copy_points is not None:
             self.copy_points.setEnabled(bool(points))
+            self.plot_data = plot_data
+            self.plots.setEnabled(plot_data is not None)
         self.output.setPlainText("\n\n".join(part for part in (summary, points or table) if part))
         self.copy_summary.setEnabled(bool(summary))
         self.copy_table.setEnabled(bool(table))
@@ -353,7 +363,14 @@ class MainWindow(QMainWindow):
             fields.addWidget(field, 1, 2 * i + 1)
         self.correlation_hint = QLabel()
         self.correlation_hint.setWordWrap(True)
-        fields.addWidget(self.correlation_hint, 2, 0, 1, 6)
+        self.carrier_phase = QComboBox()
+        for key, label in zip(PHASE_MODES, ("Auto by enrichment", "Fixed I", "Fixed II")):
+            self.carrier_phase.addItem(label, key)
+        self.carrier_phase.setCurrentIndex(PHASE_MODES.index(state["carrier_phase"]))
+        self.carrier_phase.currentIndexChanged.connect(self.correlation_settings_changed)
+        fields.addWidget(QLabel("Carrier phase"), 2, 0)
+        fields.addWidget(self.carrier_phase, 2, 1)
+        fields.addWidget(self.correlation_hint, 2, 2, 1, 4)
         self.correlations.layout().insertWidget(0, options)
         tabs.addTab(self.correlations, "Tie-line correlations")
         self.update_correlation_labels(tuple(state["correlation_roles"]))
@@ -380,9 +397,10 @@ class MainWindow(QMainWindow):
         convert = not mass and self.convert_to_mass.isChecked()
         for widget in self.mass_labels + self.mass_fields:
             widget.setVisible(convert)
-        basis = "mass" if mass or convert else "mole"
         self.correlation_hint.setText(
-            f"Fits use {basis} fractions, grouped by temperature. The two phases are assigned by enrichment. No activity model is required."
+            "Using mass fractions as in the reference equations."
+            if mass or convert
+            else "Using mole fractions. Convert to mass fractions to compare with the reference equations."
         )
 
     def correlation_settings_changed(self):
@@ -607,6 +625,7 @@ class MainWindow(QMainWindow):
             percent=self.percent.isChecked(),
             mass_input=self.mass_input.isChecked(),
             correlation_roles=list(self.role_order.currentData()),
+            carrier_phase=self.carrier_phase.currentData(),
             convert_to_mass=self.convert_to_mass.isChecked(),
             molar_masses=[field.text() for field in self.mass_fields],
             uncertainty=[f.text() for f in self.settings],
@@ -888,11 +907,12 @@ class MainWindow(QMainWindow):
                 self.role_order.currentData(),
                 basis="mass" if mass else "mole",
                 molar_masses=masses,
+                carrier_phase=self.carrier_phase.currentData(),
             )
         except ValueError as exc:
             self.set_status(str(exc))
             return
-        self.correlations.show_report(*correlation_report(result))
+        self.correlations.show_report(*correlation_report(result), plot_data=result)
         self.set_status("Correlation fits complete.")
 
     def run_stability(self):

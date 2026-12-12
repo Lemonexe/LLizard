@@ -1,11 +1,11 @@
 """Model-free ternary correlations in the conventions of Eqs. 4–6 at
-https://pmc.ncbi.nlm.nih.gov/articles/PMC10576737/. Fixtures are synthetic
-except for the existing LLE_plotter example documented in examples/README.md.
+https://pmc.ncbi.nlm.nih.gov/articles/PMC10576737/. See examples/README.md for data sources.
 """
 
 import csv
 import math
 from io import StringIO
+from itertools import permutations
 from pathlib import Path
 from statistics import linear_regression
 
@@ -150,3 +150,127 @@ def test_session_and_invalid_settings():
         correlate(example(), NAMES, basis="mass", molar_masses=[1, 1, 1])
     with pytest.raises(ValueError):
         correlate(example(), NAMES, roles=[2, 2, 0])
+
+
+def test_saien_table_4_mass_fraction_regressions():
+    """Independent scipy.stats.linregress on the printed data after phase closure.
+
+    The published Table 7 coefficients are not reproducible from Table 4.
+    Use the original measurement precision, excluding the nonclosing 308.2 K series.
+    """
+    data = Path(__file__).resolve().parents[1] / "examples" / "water-phenol-des.tsv"
+    rows = tie_lines(
+        [s.split() for s in data.read_text().splitlines()], 3, "81.5", "", empirical=True
+    )
+    result = correlate(rows, ["Water", "Phenol", "DES"], basis="mass")
+    assert [f.temperature for f in result.fits] == [293.2] * 3 + [298.2] * 3
+    assert all(f.n == 8 and f.pressure == 81.5 for f in result.fits)
+    expected = [
+        (-0.120180309251, 1.117575684851, 0.9999494799471, 0.0003887994608288),
+        (2.736219585097, 1.165129560073, 0.999601567844, 0.01108724098277),
+        (-2.094838432753, 1.053922617434, 0.9973684652895, 0.0310057176914),
+        (-0.1194962597181, 1.11610431691, 0.9999393477579, 0.0004516265218486),
+        (2.862959227955, 1.208755264468, 0.9997924577457, 0.008330097850106),
+        (-2.121849927898, 1.022025212909, 0.9957984698031, 0.039827981856),
+    ]
+    np.testing.assert_allclose(
+        [(f.intercept, f.slope, f.r_squared, f.rmse) for f in result.fits],
+        expected,
+        rtol=0,
+        atol=1e-12,
+    )
+    assert [p.row for p in result.fits[3].points if p.warning] == ["12", "13"]
+
+
+def test_auto_enrichment_ties_independent_of_column_order():
+    # The first endpoint previously summed to 0.9999999999999999 in one column order.
+    endpoints = np.array(
+        [
+            [[0.41, 0.24, 0.35], [0.41, 0.05, 0.54]],
+            [[0.41, 0.24, 0.35], [0.409999999999999, 0.05, 0.540000000000001]],
+            [[0.55, 0.10, 0.35], [0.41, 0.24, 0.35]],
+            [[0.55, 0.10, 0.35], [0.41, 0.239999999, 0.350000001]],
+        ]
+    )
+    for order in permutations(range(3)):
+        for phases in [endpoints, endpoints[:, ::-1]]:
+            rows = [(str(i), 298, 100, a, b) for i, (a, b) in enumerate(phases[:, :, list(order)])]
+            result = correlate(rows, [NAMES[i] for i in order], tuple(np.argsort(order)))
+            for fit in result.fits:
+                assert [p.row for p in fit.points if not p.excluded] == ["3"]
+
+
+def test_fixed_phase_keeps_ambiguous_and_reversed_rows_with_warning():
+    rows = [
+        ("tie", 300, 100, [0.41, 0.24, 0.35], [0.41, 0.05, 0.54]),
+        ("reversed", 300, 100, [0.02, 0.08, 0.9], [0.8, 0.15, 0.05]),
+    ]
+    fixed = correlate(rows, NAMES, carrier_phase="I")
+    swapped = correlate([(i, t, p, b, a) for i, t, p, a, b in rows], NAMES, carrier_phase="II")
+    for f, g in zip(fixed.fits, swapped.fits):
+        assert f.n == g.n == 2
+        assert f.slope == pytest.approx(g.slope)
+        assert all(p.carrier_phase == "I" and "fixed" in p.warning for p in f.points)
+        assert all(p.carrier_phase == "II" for p in g.points)
+    assert fixed.fits[0].points[1].y == pytest.approx(0.05)
+    assert all("Fixed carrier phase I" in text for text in correlation_report(fixed))
+    assert check_state({"version": 1})["carrier_phase"] == "auto"
+    with pytest.raises(ValueError):
+        check_state(dict(defaults(), carrier_phase="III"))
+    with pytest.raises(ValueError):
+        correlate(rows, NAMES, carrier_phase="III")
+
+
+def test_fixed_phase_undefined_coordinates():
+    rows = [
+        ("zero carrier", 298, 100, [0, 0.2, 0.8], [0.9, 0.08, 0.02]),
+        ("zero solvent", 298, 100, [0.8, 0.15, 0.05], [0.9, 0.1, 0]),
+    ]
+    result = correlate(rows, NAMES, carrier_phase="I")
+    assert [f.n for f in result.fits] == [1, 0, 0]
+    assert result.fits[0].points[1].x == result.fits[0].points[1].y == 0
+
+
+def test_trace_fractions_survive_othmer_transform():
+    rows = [("trace", 298, 100, [1, 1e-17, 2e-17], [3e-17, 1e-17, 1])]
+    result = correlate(rows, NAMES)
+    point = result.fits[1].points[0]
+    assert point.x == pytest.approx(math.log(3e-17))
+    assert point.y == pytest.approx(math.log(4e-17))
+    assert not point.warning
+
+
+def test_input_warnings_survive_conversion_role_mapping_and_exclusion():
+    rows = [("12", 298, 100, [0, 0.95, 0.0499], [0.1, 0.03, 0.87])]
+    result = correlate(rows, NAMES, roles=(1, 0, 2), molar_masses=[18, 58, 92])
+    summary, _, points = correlation_report(result)
+    assert summary.count("Normalized phase I from input sum 0.9999") == 1
+    assert summary.count("One-sided zero for Water in phase I") == 1
+    assert "experimental accuracy" in summary
+    exported = list(csv.DictReader(StringIO(points), delimiter="\t"))
+    assert all("detection limit" in row["Warnings"] for row in exported)
+    assert [bool(row["Excluded because"]) for row in exported] == [False, False, True]
+
+
+def test_hand_basis_change_translates_axes():
+    rows = example()
+    masses = [18, 58, 92]
+    mole = correlate(rows, NAMES).fits[2]
+    mass = correlate(rows, NAMES, molar_masses=masses).fits[2]
+    assert mole.n == mass.n == 10
+    assert mass.slope == pytest.approx(mole.slope)
+    assert mass.r_squared == pytest.approx(mole.r_squared)
+    assert mass.rmse == pytest.approx(mole.rmse)
+    dx, dy = math.log(58 / 92), math.log(58 / 18)
+    assert mass.intercept == pytest.approx(mole.intercept + dy - mole.slope * dx)
+    for p, q in zip(mole.points, mass.points):
+        if not p.excluded:
+            assert q.x == pytest.approx(p.x + dx)
+            assert q.y == pytest.approx(p.y + dy)
+            assert q.residual == pytest.approx(p.residual)
+
+
+def test_three_observations_warning():
+    summary, table, _ = correlation_report(correlate(example()[1:4], NAMES))
+    assert "reference equations use mass" in summary
+    assert summary.count("Only three observations") == table.count("Only three observations") == 3
